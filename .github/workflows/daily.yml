@@ -1,0 +1,29 @@
+name: hyderabad-gcc-tracker
+on:
+  schedule:
+    - cron: '30 3 * * *'   # 09:00 IST every day
+  workflow_dispatch: {}
+permissions:
+  contents: write
+jobs:
+  track:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install -r requirements.txt
+      - name: Find Hyderabad GCC analytics roles (10+ years) and email them
+        env:
+          EMAIL_USER: ${{ secrets.EMAIL_USER }}
+          EMAIL_APP_PASSWORD: ${{ secrets.EMAIL_APP_PASSWORD }}
+          EMAIL_TO: ${{ secrets.EMAIL_TO }}
+        run: python -m tracker.gcc
+      - name: Save state
+        run: |
+          git config user.name "gcc-tracker"
+          git config user.email "gcc-tracker@users.noreply.github.com"
+          git add data
+          git diff --cached --quiet || (git commit -m "daily run $(date -u +%F)" && git push)

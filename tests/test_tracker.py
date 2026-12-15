@@ -1,0 +1,112 @@
+import os
+import unittest
+from unittest.mock import patch
+
+import yaml
+
+from tracker import fetchers, gcc, notify
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+SCREENSHOT_COMPANIES = {
+    # new centres
+    "SEI", "Truist", "AssetMark", "Billtrust", "Charles Schwab", "Nationwide", "CIBC", "LPL Financial",
+    "Zurich Insurance", "Western Union", "DoorDash", "Acumatica", "Proofpoint", "Theom", "Redwood Software",
+    "Visualfabriq", "Itineris", "Regeneron", "Lonza", "Cohere Health", "Mars", "HEINEKEN", "L'Oreal",
+    "ArcelorMittal", "BASF", "Southwest Airlines",
+    # expanding
+    "SplashBI", "RSM US", "Backbase", "InvoiceCloud", "Syneos Health", "MSD", "Amgen", "Blackbaud",
+    "Octave Intelligence", "HSBC", "Voya Financial", "T-Mobile", "isolved", "Candescent", "Vanguard",
+    "Sanofi", "UBS", "Nasuni",
+    # notable developments
+    "JLL",
+}
+
+
+class TrackerTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        with open(os.path.join(ROOT, "config.yaml"), encoding="utf-8") as stream:
+            cls.g = yaml.safe_load(stream)["gcc"]
+
+    def test_companies_are_exactly_those_in_the_screenshot(self):
+        names = [c["name"] for c in self.g["companies"]]
+        self.assertEqual(len(names), len(set(names)))
+        self.assertEqual(set(names), SCREENSHOT_COMPANIES)
+
+    def test_every_company_has_a_supported_source(self):
+        required = {"workday": {"tenant", "wd", "site"}, "greenhouse": {"id"}, "smartrecruiters": {"id"},
+                    "talentbrew": {"base", "org"}, "workable": {"id"}, "recruitee": {"id"}, "manual": set()}
+        for c in self.g["companies"]:
+            with self.subTest(company=c["name"]):
+                self.assertIn(c["source"], required)
+                self.assertTrue(required[c["source"]] <= set(c))
+
+    def test_experience_reads_main_requirement_from_real_posting_phrasing(self):
+        cases = [
+            ("8+ years of experience in data engineering. After 50 years in business, SEI", "near"),
+            ("established the industry more than 40 years ago. Bachelor's degree and 5 to 8 years of IT", None),
+            ("Certifications 9 to 12 years of Computer Science, IT or related field", "senior"),
+            ("Master's degree and 11+ years' experience Or Bachelor's degree and 12+ years' experience", "senior"),
+            ("Diploma and 10 to 12 years of experience OR Bachelor's and 6 to 8 years of experience", None),
+            ("Minimum 8 years of relevant work experience, with at least 4 years in design", "near"),
+            ("5+ years overall; 3+ years with SQL. Over the past 5 years, we have worked", None),
+            ("10 Predefined Holidays and 2 Floating Holidays in a year", None),
+            ("12 to 17 years of work experience", "senior"),
+        ]
+        for text, level in cases:
+            with self.subTest(text=text):
+                self.assertEqual(gcc.seniority(gcc.experience(text), self.g), level)
+
+    def test_titles_cover_analytics_but_not_unrelated_data_roles(self):
+        self.assertTrue(gcc.title_ok("Associate Director, Data Strategy and Governance", self.g))
+        self.assertTrue(gcc.title_ok("Specialist-BI Architect", self.g))
+        self.assertFalse(gcc.title_ok("Safety Data Coordinator", self.g))
+        self.assertFalse(gcc.title_ok("Career Opportunities - Data Centre Projects", self.g))
+
+    def test_run_reports_new_senior_roles_and_skips_manual_companies(self):
+        cfg = {"gcc": {**self.g, "companies": [
+            {"name": "Acme", "source": "workday"}, {"name": "Manual Co", "source": "manual"}]}}
+
+        def fake_scan(c, g, known):
+            return [dict(company="Acme", id="a1", title="Data Engineering Lead", location="Hyderabad",
+                         url="https://x/a1", years=(12, None)),
+                    dict(company="Acme", id="a2", title="Data Engineer", location="Hyderabad",
+                         url="https://x/a2", years=(3, 5))], 5
+
+        with patch.object(gcc, "load_json", return_value={}):
+            open_jobs, errors, manual, summary, known = gcc.run(cfg, scan=fake_scan)
+        self.assertEqual([j["id"] for j in open_jobs], ["a1"])
+        self.assertEqual(manual, ["Manual Co"])
+        self.assertEqual(summary, [("Acme", 5, 2, 1)])
+        text, total, new = gcc.report(open_jobs, errors, manual, summary, self.g)
+        self.assertEqual((total, new), (1, 1))
+        self.assertIn("NEW Data Engineering Lead - Acme", text)
+        self.assertIn("12+ yrs", text)
+
+    def test_workday_details_reads_all_locations_and_description(self):
+        url = "https://amgen.wd1.myworkdayjobs.com/Careers/job/India---Hyderabad/Data-Engineer_R-1"
+        payload = {"jobPostingInfo": {"location": "India - Hyderabad", "additionalLocations": ["India - Pune"],
+                                      "jobDescription": "<p>10+ years of experience</p>"}}
+        with patch.object(fetchers, "_get", return_value=payload) as get:
+            location, description = fetchers.workday_details(url)
+        get.assert_called_once_with("https://amgen.wd1.myworkdayjobs.com/wday/cxs/amgen/Careers"
+                                    "/job/India---Hyderabad/Data-Engineer_R-1")
+        self.assertEqual(location, "India - Hyderabad; India - Pune")
+        self.assertEqual(description, "10+ years of experience")
+
+    def test_email_goes_to_configured_recipient(self):
+        env = {"EMAIL_USER": "sender@example.test", "EMAIL_APP_PASSWORD": "x", "EMAIL_TO": "me@example.test"}
+        with patch.dict(os.environ, env, clear=True), patch.object(notify.smtplib, "SMTP_SSL") as smtp:
+            notify.send_email("subject", "body")
+        message = smtp.return_value.__enter__.return_value.send_message.call_args.args[0]
+        self.assertEqual(message["To"], "me@example.test")
+
+    def test_email_fails_clearly_when_configuration_is_missing(self):
+        with patch.dict(os.environ, {}, clear=True):
+            with self.assertRaisesRegex(RuntimeError, "EMAIL_USER"):
+                notify.send_email("subject", "body")
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,105 @@
+# Hyderabad GCC analytics tracker (python -m tracker.gcc)
+#
+# Input: the companies named in the Hyderabad 2026 GCC tracker screenshot (28 new centres,
+# 18 expansions): every company listed as opening a new centre, expanding operations, or in
+# the "notable investment and employment developments" list (which adds JLL).
+# Emails every open Hyderabad analytics role whose posting asks for 10+ years of experience.
+#
+# source: how the company's job board is read. 'manual' = its career site can't be read
+# automatically (it is listed in the email so you can check it by hand).
+gcc:
+  location: 'hyderabad'
+  min_years: 10          # posting must ask for at least this many years
+  near_years: 8          # "8+ years" style postings are listed separately as near matches
+  title_include:
+    - 'analytic'
+    - 'data engineer'
+    - 'data platform'
+    - 'business intelligence'
+    - '\bbi\b'
+    - 'data architect'
+    - 'data scien'
+    - 'data product'
+    - 'data strategy'
+    - 'data governance'
+    - 'data management'
+    - 'master data'
+    - 'data quality'
+    - 'data lake'
+    - 'data warehouse'
+    - 'data integration'
+    - 'data & ai'
+    - 'data/ai'
+    - 'data and ai'
+    - 'reporting'
+    - 'insights'
+    - '\betl\b'
+    - 'power ?bi'
+    - 'tableau'
+    - 'snowflake'
+    - 'databricks'
+  title_exclude:
+    - 'intern'
+    - 'trainee'
+    - 'fresher'
+    - 'apprentice'
+    - 'data entry'
+    - 'data cent(re|er)'
+    - 'security analytics'
+    - 'safety data'
+    - 'clinical data management'
+  workday_queries: ['data', 'analytics', 'business intelligence', 'reporting', 'insights']
+  companies:
+    # --- New centres: Banking & Financial Services
+    - {name: SEI, source: workday, tenant: seic, wd: 1, site: SEI_Global_Services}
+    - {name: Truist, source: workday, tenant: truist, wd: 1, site: Careers}
+    - {name: AssetMark, source: workday, tenant: assetmark, wd: 5, site: AssetMark_Careers}
+    - {name: Billtrust, source: greenhouse, id: billtrust}
+    - {name: Charles Schwab, source: talentbrew, base: 'https://www.schwabjobs.com', org: '33995'}
+    - {name: Nationwide, source: workday, tenant: nationwide, wd: 1, site: Nationwide_Career}
+    - {name: CIBC, source: workday, tenant: cibc, wd: 3, site: search}
+    - {name: LPL Financial, source: workday, tenant: lplfinancial, wd: 1, site: External}
+    - {name: Zurich Insurance, source: manual}
+    - {name: Western Union, source: workday, tenant: westernunion, wd: 5, site: WesternUnionJobs}
+    # --- New centres: Technology & Internet
+    - {name: DoorDash, source: greenhouse, id: doordashusa}
+    - {name: Acumatica, source: smartrecruiters, id: acumatica}
+    - {name: Proofpoint, source: workday, tenant: proofpoint, wd: 5, site: ProofpointCareers}
+    - {name: Theom, source: manual}
+    - {name: Redwood Software, source: greenhouse, id: redwoodsoftware}
+    - {name: Visualfabriq, source: recruitee, id: visualfabriq}
+    - {name: Itineris, source: manual}
+    # --- New centres: Healthcare & Life Sciences
+    - {name: Regeneron, source: workday, tenant: regeneron, wd: 1, site: Careers}
+    - {name: Lonza, source: workday, tenant: lonza, wd: 3, site: Lonza_Careers}
+    - {name: Cohere Health, source: greenhouse, id: coherehealth}
+    # --- New centres: Retail & Consumer
+    - {name: Mars, source: workday, tenant: mars, wd: 3, site: External}
+    - {name: HEINEKEN, source: manual}
+    - {name: "L'Oreal", source: manual}
+    # --- New centres: Industrial & Manufacturing
+    - {name: ArcelorMittal, source: manual}
+    - {name: BASF, source: manual}
+    # --- New centres: Aviation
+    - {name: Southwest Airlines, source: workday, tenant: swa, wd: 1, site: external}
+    # --- Expanding Hyderabad operations
+    - {name: SplashBI, source: workable, id: splashbi}
+    - {name: RSM US, source: workday, tenant: rsm, wd: 1, site: RSMCareers}
+    - {name: Backbase, source: workable, id: backbase}
+    - {name: InvoiceCloud, source: greenhouse, id: invoicecloud}
+    - {name: Syneos Health, source: workday, tenant: syneoshealth, wd: 12, site: Syneos_Health_External_Site}
+    - {name: MSD, source: workday, tenant: msd, wd: 5, site: SearchJobs}
+    - {name: Amgen, source: workday, tenant: amgen, wd: 1, site: Careers}
+    - {name: Blackbaud, source: workday, tenant: blackbaud, wd: 1, site: ExternalCareers}
+    - {name: Octave Intelligence, source: manual}   # greenhouse 'octave' is a different company
+    - {name: HSBC, source: manual}
+    - {name: Voya Financial, source: workday, tenant: godirect, wd: 5, site: voya_jobs}
+    - {name: T-Mobile, source: workday, tenant: tmobile, wd: 1, site: External}
+    - {name: isolved, source: manual}
+    - {name: Candescent, source: workday, tenant: candescent, wd: 501, site: Hiring}
+    - {name: Vanguard, source: workday, tenant: vanguard, wd: 5, site: vanguard_external}
+    - {name: Sanofi, source: workday, tenant: sanofi, wd: 3, site: SanofiCareers}
+    - {name: UBS, source: manual}
+    - {name: Nasuni, source: greenhouse, id: nasuni}
+    # --- Notable investment developments
+    - {name: JLL, source: workday, tenant: jll, wd: 1, site: jllcareers}
