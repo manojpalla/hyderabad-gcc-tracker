@@ -15,16 +15,18 @@ jobs:
       run:
         shell: cmd
     env:
-      # Keep uv's Python and cache inside the runner folder, which the
-      # runner's service account owns.
-      UV_CACHE_DIR: ${{ runner.tool_cache }}\uv-cache
-      UV_PYTHON_INSTALL_DIR: ${{ runner.tool_cache }}\uv-python
       PYTHONUTF8: '1'
     steps:
       - uses: actions/checkout@v5
       - uses: astral-sh/setup-uv@v7
       - name: Prepare Python
+        # Keep uv's Python and cache inside the runner folder, which the
+        # runner's service account owns.
         run: |
+          set UV_CACHE_DIR=%RUNNER_TOOL_CACHE%\uv-cache
+          set UV_PYTHON_INSTALL_DIR=%RUNNER_TOOL_CACHE%\uv-python
+          echo UV_CACHE_DIR=%UV_CACHE_DIR%>>"%GITHUB_ENV%"
+          echo UV_PYTHON_INSTALL_DIR=%UV_PYTHON_INSTALL_DIR%>>"%GITHUB_ENV%"
           uv --version
           uv run --no-project --python 3.12 --with-requirements requirements.txt python -c "import sys, requests, yaml, tzdata; print('Python', sys.version)"
       - name: Find Hyderabad GCC analytics roles (10+ years) and email them
