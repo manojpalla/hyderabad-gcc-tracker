@@ -10,6 +10,7 @@ import json
 import os
 import re
 import sys
+import time
 from zoneinfo import ZoneInfo
 
 import yaml
@@ -110,11 +111,24 @@ def title_ok(title, g):
             and not any(re.search(p, title, re.I) for p in g["title_exclude"]))
 
 
+START = time.monotonic()
+
+
+def log(msg):
+    elapsed = int(time.monotonic() - START)
+    print(f"[{elapsed // 60:02d}:{elapsed % 60:02d}] {msg}", flush=True)
+
+
+def out_of_time(g):
+    return time.monotonic() - START > 60 * g.get("time_budget_minutes", 40)
+
+
 def list_jobs(c, g):
     src = c["source"]
     if src == "workday":
-        queries = g["workday_queries"] + [f"{q} {g['location'].title()}" for q in g["workday_queries"]]
-        return F.workday(c["name"], c["tenant"], c["wd"], c["site"], queries, max_results_per_query=300)
+        # searches are already limited to India via Workday's country facet
+        return F.workday(c["name"], c["tenant"], c["wd"], c["site"], g["workday_queries"],
+                         max_results_per_query=300)
     if src == "greenhouse":
         return F.greenhouse(c["name"], c["id"])
     if src == "smartrecruiters":
@@ -153,13 +167,17 @@ def scan_company(c, g, known):
         else:
             todo.append(j)
     with cf.ThreadPoolExecutor(3) as ex:
-        list(ex.map(_safe_fill, todo))
+        list(ex.map(lambda job: _safe_fill(job, g), todo))
     for j in todo:
         j["years"] = experience(j.get("description"))
     return [j for j in candidates if loc.search(j["location"] or "")], len(jobs)
 
 
-def _safe_fill(job):
+def _safe_fill(job, g):
+    if out_of_time(g):
+        job.setdefault("description", "")
+        job["detail_failed"] = True
+        return job
     try:
         fill_details(job)
     except Exception:
@@ -177,15 +195,28 @@ def run(cfg, scan=scan_company):
     def one(c):
         if c["source"] == "manual":
             return c, None, None
+        if out_of_time(g):
+            return c, None, "skipped: daily time limit reached (checked again next run)"
         try:
-            return c, scan(c, g, known), None
+            res = scan(c, g, known)
+            log(f"{c['name']}: {res[1]} analytics titles, {len(res[0])} in Hyderabad")
+            return c, res, None
         except Exception as e:
+            log(f"{c['name']}: FAILED {str(e)[:150]}")
             return c, None, str(e)[:200]
 
+    log(f"Checking {len(g['companies'])} companies")
     # Workday companies run one at a time (Workday rate-limits bursts); other boards in parallel.
+    # If Workday keeps refusing (3 companies in a row rate-limited), skip the rest of Workday today.
     with cf.ThreadPoolExecutor(4) as ex:
         others = {c["name"]: ex.submit(one, c) for c in g["companies"] if c["source"] != "workday"}
-        workday = {c["name"]: one(c) for c in g["companies"] if c["source"] == "workday"}
+        workday, refused = {}, 0
+        for c in (c for c in g["companies"] if c["source"] == "workday"):
+            if refused >= 3:
+                workday[c["name"]] = (c, None, "skipped: Workday is rate-limiting this server today")
+                continue
+            workday[c["name"]] = one(c)
+            refused = refused + 1 if "429" in (workday[c["name"]][2] or "") else 0
         results = [workday[c["name"]] if c["name"] in workday else others[c["name"]].result()
                    for c in g["companies"]]
     for c, res, err in results:

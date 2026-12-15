@@ -134,6 +134,26 @@ class TrackerTests(unittest.TestCase):
         self.assertNotIn("years", known["W2-1"])
         self.assertTrue(any("W2: 1 job descriptions" in e for e in errors))
 
+    def test_workday_is_skipped_after_three_rate_limited_companies(self):
+        cfg = {"gcc": {**self.g, "companies": [{"name": f"W{i}", "source": "workday"} for i in range(5)]}}
+        calls = []
+
+        def limited_scan(c, g, known):
+            calls.append(c["name"])
+            raise fetchers.requests.HTTPError("429 Client Error: Too Many Requests")
+
+        with patch.object(gcc, "load_json", return_value={}):
+            _, errors, _, _, _ = gcc.run(cfg, scan=limited_scan)
+        self.assertEqual(calls, ["W0", "W1", "W2"])
+        self.assertEqual(sum("rate-limiting this server" in e for e in errors), 2)
+
+    def test_companies_are_skipped_once_the_time_budget_is_used(self):
+        cfg = {"gcc": {**self.g, "companies": [{"name": "W0", "source": "workday"}]}}
+        with patch.object(gcc, "load_json", return_value={}), \
+                patch.object(gcc, "out_of_time", return_value=True):
+            _, errors, _, _, _ = gcc.run(cfg, scan=lambda c, g, k: self.fail("should not scan"))
+        self.assertTrue(any("time limit" in e for e in errors))
+
     def test_email_goes_to_configured_recipient(self):
         env = {"EMAIL_USER": "sender@example.test", "EMAIL_APP_PASSWORD": "x", "EMAIL_TO": "me@example.test"}
         with patch.dict(os.environ, env, clear=True), patch.object(notify.smtplib, "SMTP_SSL") as smtp:

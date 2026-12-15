@@ -48,7 +48,8 @@ gcc:
     - 'security analytics'
     - 'safety data'
     - 'clinical data management'
-  workday_queries: ['data', 'analytics', 'business intelligence', 'reporting', 'insights']
+  workday_queries: [data, analytics, business intelligence, reporting, insights]
+  time_budget_minutes: 40   # stop scanning after this and send what was found
   companies:
     # --- New centres: Banking & Financial Services
     - {name: SEI, source: workday, tenant: seic, wd: 1, site: SEI_Global_Services}

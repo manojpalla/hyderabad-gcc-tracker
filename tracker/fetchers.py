@@ -12,7 +12,7 @@ import requests
 UA = {"User-Agent": "Mozilla/5.0 (personal job-search script; hyderabad-gcc-tracker)"}
 TIMEOUT = 25
 RETRY_STATUS = {429, 500, 502, 503, 504, 520, 522, 524}
-MAX_ATTEMPTS = 6
+MAX_ATTEMPTS = 4
 # Workday rate-limits bursts (HTTP 429) across all its tenants, especially from cloud IPs,
 # so every Workday request goes through one throttle.
 WORKDAY_MIN_INTERVAL = 0.6
@@ -49,8 +49,9 @@ def _request(method, url, sleep=time.sleep, **kw):
             continue
         if r.status_code in RETRY_STATUS and attempt < MAX_ATTEMPTS:
             retry_after = r.headers.get("Retry-After", "")
-            delay = int(retry_after) if retry_after.isdigit() else 5 * 2 ** (attempt - 1)
-            sleep(min(90, delay))
+            delay = min(60, int(retry_after) if retry_after.isdigit() else 5 * 2 ** (attempt - 1))
+            print(f"    HTTP {r.status_code} from {url.split('/')[2]}; retrying in {delay}s", flush=True)
+            sleep(delay)
             continue
         r.raise_for_status()
         return r
