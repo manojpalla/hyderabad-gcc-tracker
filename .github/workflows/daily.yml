@@ -34,6 +34,8 @@ jobs:
           EMAIL_USER: ${{ secrets.EMAIL_USER }}
           EMAIL_APP_PASSWORD: ${{ secrets.EMAIL_APP_PASSWORD }}
           EMAIL_TO: ${{ secrets.EMAIL_TO }}
+          # A copy of this step's output stays on the PC for troubleshooting.
+          GCC_LOG_FILE: C:\actions-runner\gcc-last-run.log
         run: uv run --no-project --python 3.12 --with-requirements requirements.txt python -u -m tracker.gcc
       - name: Save state
         if: ${{ !cancelled() }}

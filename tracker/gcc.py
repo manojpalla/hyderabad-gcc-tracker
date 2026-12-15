@@ -315,5 +315,40 @@ def main():
     return 0
 
 
+class _Tee:
+    """Copy console output to a file as well (GCC_LOG_FILE), for runs whose
+    console output is not kept, such as a self-hosted runner's."""
+
+    def __init__(self, stream, file):
+        self.stream, self.file = stream, file
+
+    def write(self, s):
+        self.stream.write(s)
+        self.file.write(s)
+        self.file.flush()
+
+    def flush(self):
+        self.stream.flush()
+
+
+def _main_logged():
+    path = os.getenv("GCC_LOG_FILE")
+    if not path:
+        return main()
+    out, err = sys.stdout, sys.stderr
+    with open(path, "w", encoding="utf-8") as f:
+        sys.stdout, sys.stderr = _Tee(out, f), _Tee(err, f)
+        try:
+            code = main()
+            print(f"\nexit code {code}")
+            return code
+        except BaseException:
+            import traceback
+            traceback.print_exc(file=f)
+            raise
+        finally:
+            sys.stdout, sys.stderr = out, err
+
+
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(_main_logged())
