@@ -1,5 +1,6 @@
 import os
 import unittest
+import unittest.mock
 from unittest.mock import patch
 
 import yaml
@@ -94,6 +95,44 @@ class TrackerTests(unittest.TestCase):
                                     "/job/India---Hyderabad/Data-Engineer_R-1")
         self.assertEqual(location, "India - Hyderabad; India - Pune")
         self.assertEqual(description, "10+ years of experience")
+
+    def test_requests_retry_after_rate_limit_then_succeed(self):
+        limited, ok = unittest.mock.Mock(status_code=429, headers={"Retry-After": "7"}), \
+            unittest.mock.Mock(status_code=200, headers={})
+        ok.json.return_value = {"total": 1}
+        sleeps = []
+        with patch.object(fetchers.requests, "request", side_effect=[limited, limited, ok]) as req:
+            r = fetchers._request("POST", "https://acme.wd1.myworkdayjobs.com/x", sleep=sleeps.append)
+        self.assertEqual(r.json(), {"total": 1})
+        self.assertEqual(req.call_count, 3)
+        self.assertEqual(sleeps, [7, 7])
+
+    def test_requests_give_up_after_max_attempts(self):
+        limited = unittest.mock.Mock(status_code=429, headers={})
+        limited.raise_for_status.side_effect = fetchers.requests.HTTPError("429")
+        with patch.object(fetchers.requests, "request", return_value=limited) as req:
+            with self.assertRaises(fetchers.requests.HTTPError):
+                fetchers._request("GET", "https://example.test", sleep=lambda s: None)
+        self.assertEqual(req.call_count, fetchers.MAX_ATTEMPTS)
+
+    def test_run_keeps_config_order_and_does_not_cache_unread_descriptions(self):
+        cfg = {"gcc": {**self.g, "companies": [
+            {"name": "W1", "source": "workday"}, {"name": "G1", "source": "greenhouse"},
+            {"name": "W2", "source": "workday"}]}}
+
+        def fake_scan(c, g, known):
+            job = dict(company=c["name"], id=f"{c['name']}-1", title="Data Lead", location="Hyderabad",
+                       url="https://x", years=None)
+            if c["name"] == "W2":
+                job["detail_failed"] = True
+            return [job], 1
+
+        with patch.object(gcc, "load_json", return_value={}):
+            _, errors, _, summary, known = gcc.run(cfg, scan=fake_scan)
+        self.assertEqual([s[0] for s in summary], ["W1", "G1", "W2"])
+        self.assertIn("years", known["W1-1"])
+        self.assertNotIn("years", known["W2-1"])
+        self.assertTrue(any("W2: 1 job descriptions" in e for e in errors))
 
     def test_email_goes_to_configured_recipient(self):
         env = {"EMAIL_USER": "sender@example.test", "EMAIL_APP_PASSWORD": "x", "EMAIL_TO": "me@example.test"}

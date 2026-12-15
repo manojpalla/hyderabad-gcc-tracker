@@ -152,7 +152,7 @@ def scan_company(c, g, known):
             j["years"] = tuple(cached["years"]) if cached["years"] else None
         else:
             todo.append(j)
-    with cf.ThreadPoolExecutor(8) as ex:
+    with cf.ThreadPoolExecutor(3) as ex:
         list(ex.map(_safe_fill, todo))
     for j in todo:
         j["years"] = experience(j.get("description"))
@@ -164,6 +164,7 @@ def _safe_fill(job):
         fill_details(job)
     except Exception:
         job.setdefault("description", "")
+        job["detail_failed"] = True  # don't cache; retry on the next run
     return job
 
 
@@ -181,8 +182,12 @@ def run(cfg, scan=scan_company):
         except Exception as e:
             return c, None, str(e)[:200]
 
-    with cf.ThreadPoolExecutor(6) as ex:
-        results = list(ex.map(one, g["companies"]))
+    # Workday companies run one at a time (Workday rate-limits bursts); other boards in parallel.
+    with cf.ThreadPoolExecutor(4) as ex:
+        others = {c["name"]: ex.submit(one, c) for c in g["companies"] if c["source"] != "workday"}
+        workday = {c["name"]: one(c) for c in g["companies"] if c["source"] == "workday"}
+        results = [workday[c["name"]] if c["name"] in workday else others[c["name"]].result()
+                   for c in g["companies"]]
     for c, res, err in results:
         if c["source"] == "manual":
             manual.append(c["name"])
@@ -195,13 +200,20 @@ def run(cfg, scan=scan_company):
         for j in jobs:
             j["level"] = seniority(j.get("years"), g)
             entry = known.setdefault(j["id"], {"first_seen": TODAY})
-            entry.update(years=list(j["years"]) if j.get("years") else None, location=j["location"],
-                         title=j["title"], company=j["company"], url=j["url"], last_seen=TODAY)
+            entry.update(location=j["location"], title=j["title"], company=j["company"], url=j["url"],
+                         last_seen=TODAY)
+            if j.get("detail_failed"):
+                entry.pop("years", None)
+            else:
+                entry["years"] = list(j["years"]) if j.get("years") else None
             j["first_seen"] = entry["first_seen"]
             if j["level"]:
                 qualifying += 1
                 open_jobs.append(j)
         summary.append((c["name"], analytics_total, len(jobs), qualifying))
+        unread = sum(1 for j in jobs if j.get("detail_failed"))
+        if unread:
+            errors.append(f"{c['name']}: {unread} job descriptions couldn't be read (retried next run)")
     # forget jobs not seen for 30 days so the state file stays small
     for jid in [k for k, v in known.items() if v.get("last_seen", TODAY) < _days_ago(30)]:
         del known[jid]
@@ -259,9 +271,16 @@ def main():
     if os.getenv("GITHUB_STEP_SUMMARY"):
         open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8").write("```\n" + text + "\n```\n")
     if os.getenv("NO_EMAIL") != "1":
-        send_email(f"Hyderabad GCC analytics {TODAY}: {new} new, {total} open (10+ yrs)", text)
+        try:
+            send_email(f"Hyderabad GCC analytics {TODAY}: {new} new, {total} open (10+ yrs)", text)
+        except Exception as e:
+            # State is not saved, so tomorrow's email still marks today's roles as NEW.
+            print(f"\nEMAIL FAILED: {type(e).__name__}: {e}\n"
+                  "Check the EMAIL_USER / EMAIL_APP_PASSWORD / EMAIL_TO repository secrets.", flush=True)
+            return 1
     save_json("gcc_seen.json", known)
     save_csv(open_jobs)
+    print("\nEmail sent." if os.getenv("NO_EMAIL") != "1" else "\nEmail skipped (NO_EMAIL=1).")
     return 0
 
 

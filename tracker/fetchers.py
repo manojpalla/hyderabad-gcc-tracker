@@ -3,11 +3,21 @@ TalentBrew, Workable, Recruitee) and normalise them.
 Each fetcher returns a list of dicts: company,title,location,url,description,id."""
 import html
 import re
-import requests
+import threading
+import time
 from urllib.parse import unquote
+
+import requests
 
 UA = {"User-Agent": "Mozilla/5.0 (personal job-search script; hyderabad-gcc-tracker)"}
 TIMEOUT = 25
+RETRY_STATUS = {429, 500, 502, 503, 504, 520, 522, 524}
+MAX_ATTEMPTS = 6
+# Workday rate-limits bursts (HTTP 429) across all its tenants, especially from cloud IPs,
+# so every Workday request goes through one throttle.
+WORKDAY_MIN_INTERVAL = 0.6
+_workday_lock = threading.Lock()
+_workday_last = [0.0]
 
 
 def clean(text):
@@ -16,10 +26,38 @@ def clean(text):
     return re.sub(r"\s+", " ", text).strip()
 
 
+def _throttle(url):
+    if "myworkdayjobs.com" not in url:
+        return
+    with _workday_lock:
+        wait = _workday_last[0] + WORKDAY_MIN_INTERVAL - time.monotonic()
+        if wait > 0:
+            time.sleep(wait)
+        _workday_last[0] = time.monotonic()
+
+
+def _request(method, url, sleep=time.sleep, **kw):
+    """HTTP request with throttling and retries on rate limits / transient server errors."""
+    for attempt in range(1, MAX_ATTEMPTS + 1):
+        _throttle(url)
+        try:
+            r = requests.request(method, url, headers=UA, timeout=TIMEOUT, **kw)
+        except (requests.ConnectionError, requests.Timeout):
+            if attempt == MAX_ATTEMPTS:
+                raise
+            sleep(min(60, 5 * 2 ** (attempt - 1)))
+            continue
+        if r.status_code in RETRY_STATUS and attempt < MAX_ATTEMPTS:
+            retry_after = r.headers.get("Retry-After", "")
+            delay = int(retry_after) if retry_after.isdigit() else 5 * 2 ** (attempt - 1)
+            sleep(min(90, delay))
+            continue
+        r.raise_for_status()
+        return r
+
+
 def _get(url, **kw):
-    r = requests.get(url, headers=UA, timeout=TIMEOUT, **kw)
-    r.raise_for_status()
-    return r.json()
+    return _request("GET", url, **kw).json()
 
 
 def greenhouse(company, slug):
@@ -35,11 +73,9 @@ def workday(company, tenant, wd, site, queries, max_results_per_query=100):
     page_size = 20
 
     def request_page(query, offset, applied_facets):
-        r = requests.post(f"{base}/wday/cxs/{tenant}/{site}/jobs", headers=UA, timeout=TIMEOUT,
-                          json={"appliedFacets": applied_facets, "limit": page_size,
-                                "offset": offset, "searchText": query})
-        r.raise_for_status()
-        return r.json()
+        return _request("POST", f"{base}/wday/cxs/{tenant}/{site}/jobs",
+                        json={"appliedFacets": applied_facets, "limit": page_size,
+                              "offset": offset, "searchText": query}).json()
 
     for q in queries:
         first_page = request_page(q, 0, {})

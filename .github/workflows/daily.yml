@@ -8,7 +8,7 @@ permissions:
 jobs:
   track:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -20,8 +20,9 @@ jobs:
           EMAIL_USER: ${{ secrets.EMAIL_USER }}
           EMAIL_APP_PASSWORD: ${{ secrets.EMAIL_APP_PASSWORD }}
           EMAIL_TO: ${{ secrets.EMAIL_TO }}
-        run: python -m tracker.gcc
+        run: python -u -m tracker.gcc
       - name: Save state
+        if: ${{ !cancelled() }}
         run: |
           git config user.name "gcc-tracker"
           git config user.email "gcc-tracker@users.noreply.github.com"
