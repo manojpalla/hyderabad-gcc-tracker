@@ -13,16 +13,25 @@ jobs:
     timeout-minutes: 90
     defaults:
       run:
-        shell: powershell
+        shell: cmd
+    env:
+      # Keep uv's Python and cache inside the runner folder, which the
+      # runner's service account owns.
+      UV_CACHE_DIR: ${{ runner.tool_cache }}\uv-cache
+      UV_PYTHON_INSTALL_DIR: ${{ runner.tool_cache }}\uv-python
+      PYTHONUTF8: '1'
     steps:
       - uses: actions/checkout@v5
       - uses: astral-sh/setup-uv@v7
+      - name: Prepare Python
+        run: |
+          uv --version
+          uv run --no-project --python 3.12 --with-requirements requirements.txt python -c "import sys, requests, yaml, tzdata; print('Python', sys.version)"
       - name: Find Hyderabad GCC analytics roles (10+ years) and email them
         env:
           EMAIL_USER: ${{ secrets.EMAIL_USER }}
           EMAIL_APP_PASSWORD: ${{ secrets.EMAIL_APP_PASSWORD }}
           EMAIL_TO: ${{ secrets.EMAIL_TO }}
-          PYTHONUTF8: '1'
         run: uv run --no-project --python 3.12 --with-requirements requirements.txt python -u -m tracker.gcc
       - name: Save state
         if: ${{ !cancelled() }}
@@ -30,10 +39,7 @@ jobs:
           git config user.name "gcc-tracker"
           git config user.email "gcc-tracker@users.noreply.github.com"
           git add data
-          git diff --cached --quiet
-          if ($LASTEXITCODE -ne 0) {
-            git commit -m "daily run $(Get-Date -Format yyyy-MM-dd)"
-            git pull --rebase
-            if ($LASTEXITCODE -ne 0) { exit 1 }
-            git push
-          }
+          git diff --cached --quiet && echo No changes to save. && exit /b 0
+          git commit -m "daily run" || exit /b 1
+          git pull --rebase || exit /b 1
+          git push
