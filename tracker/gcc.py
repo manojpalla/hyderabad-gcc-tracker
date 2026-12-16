@@ -112,6 +112,7 @@ def title_ok(title, g):
 
 
 START = time.monotonic()
+PAUSE = time.sleep  # replaced in tests
 
 
 def log(msg):
@@ -207,16 +208,34 @@ def run(cfg, scan=scan_company):
 
     log(f"Checking {len(g['companies'])} companies")
     # Workday companies run one at a time (Workday rate-limits bursts); other boards in parallel.
-    # If Workday keeps refusing (3 companies in a row rate-limited), skip the rest of Workday today.
+    # A company Workday refuses (HTTP 429) is tried once more at the end. After 3 refusals in a
+    # row the run pauses to let the limit reset; after too many pauses it stops asking Workday.
+    cooldown = 60 * g.get("workday_cooldown_minutes", 10)
+    max_pauses = g.get("workday_max_pauses", 3)
     with cf.ThreadPoolExecutor(4) as ex:
         others = {c["name"]: ex.submit(one, c) for c in g["companies"] if c["source"] != "workday"}
-        workday, refused = {}, 0
-        for c in (c for c in g["companies"] if c["source"] == "workday"):
-            if refused >= 3:
-                workday[c["name"]] = (c, None, "skipped: Workday is rate-limiting this server today")
+        workday, streak, pauses = {}, 0, 0
+        queue = [(c, 1) for c in g["companies"] if c["source"] == "workday"]
+        while queue:
+            c, attempt = queue.pop(0)
+            if pauses > max_pauses:
+                workday.setdefault(c["name"], (c, None, "skipped: Workday kept refusing this computer today"))
                 continue
+            if attempt == 2:
+                log(f"{c['name']}: trying Workday again")
             workday[c["name"]] = one(c)
-            refused = refused + 1 if "429" in (workday[c["name"]][2] or "") else 0
+            if "429" not in (workday[c["name"]][2] or ""):
+                streak = 0
+                continue
+            streak += 1
+            if attempt == 1:
+                queue.append((c, 2))
+            if streak >= 3:
+                streak, pauses = 0, pauses + 1
+                if pauses <= max_pauses and queue and not out_of_time(g):
+                    log(f"Workday refused 3 times in a row; pausing {cooldown // 60} min "
+                        f"({pauses}/{max_pauses})")
+                    PAUSE(cooldown)
         results = [workday[c["name"]] if c["name"] in workday else others[c["name"]].result()
                    for c in g["companies"]]
     for c, res, err in results:
@@ -273,9 +292,11 @@ def report(open_jobs, errors, manual, summary, g):
                           f"   {years_label(j['years'])} | {j['location']} | first seen {j['first_seen']}",
                           f"   {j['url']}", ""])
 
-    block("NEW TODAY", new)
-    block(f"ALL OPEN ({g['min_years']}+ years)", [j for j in senior if j["first_seen"] != TODAY])
-    block(f"NEAR MATCHES ({g['near_years']}-{g['min_years'] - 1}+ years)", near)
+    # The complete list every day; roles first seen today come first and are tagged NEW.
+    order = lambda j: (j["first_seen"] != TODAY, j["company"].lower(), j["title"].lower())
+    block(f"ALL OPEN ROLES ({g['min_years']}+ years) - complete list, NEW = first seen today",
+          sorted(senior, key=order))
+    block(f"NEAR MATCHES ({g['near_years']}-{g['min_years'] - 1}+ years)", sorted(near, key=order))
     if manual:
         lines += ["Not auto-covered (check their careers page / LinkedIn):", ", ".join(manual), ""]
     lines += ["Per company (analytics titles anywhere / in Hyderabad / qualifying):"]
@@ -296,6 +317,10 @@ def save_csv(open_jobs):
 
 def main():
     cfg = yaml.safe_load(open(os.path.join(ROOT, "config.yaml"), encoding="utf-8"))
+    try:  # which internet address job boards see (helps explain Workday rate limits)
+        log("Public IP: " + F.requests.get("https://api.ipify.org", timeout=10).text.strip())
+    except Exception as e:
+        log(f"Public IP: unknown ({type(e).__name__})")
     open_jobs, errors, manual, summary, known = run(cfg)
     text, total, new = report(open_jobs, errors, manual, summary, cfg["gcc"])
     print(text)

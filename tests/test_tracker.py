@@ -134,18 +134,49 @@ class TrackerTests(unittest.TestCase):
         self.assertNotIn("years", known["W2-1"])
         self.assertTrue(any("W2: 1 job descriptions" in e for e in errors))
 
-    def test_workday_is_skipped_after_three_rate_limited_companies(self):
-        cfg = {"gcc": {**self.g, "companies": [{"name": f"W{i}", "source": "workday"} for i in range(5)]}}
-        calls = []
+    def test_refused_workday_companies_get_a_pause_and_a_second_try(self):
+        cfg = {"gcc": {**self.g, "workday_max_pauses": 1, "workday_cooldown_minutes": 10,
+                       "companies": [{"name": f"W{i}", "source": "workday"} for i in range(5)]}}
+        calls, pauses = [], []
 
         def limited_scan(c, g, known):
             calls.append(c["name"])
             raise fetchers.requests.HTTPError("429 Client Error: Too Many Requests")
 
-        with patch.object(gcc, "load_json", return_value={}):
+        with patch.object(gcc, "load_json", return_value={}), patch.object(gcc, "PAUSE", pauses.append):
             _, errors, _, _, _ = gcc.run(cfg, scan=limited_scan)
-        self.assertEqual(calls, ["W0", "W1", "W2"])
-        self.assertEqual(sum("rate-limiting this server" in e for e in errors), 2)
+        # 3 refusals -> one 10-minute pause; 3 more -> pauses used up, Workday left alone.
+        self.assertEqual(calls, ["W0", "W1", "W2", "W3", "W4", "W0"])
+        self.assertEqual(pauses, [600])
+        self.assertEqual(len(errors), 5)
+        self.assertTrue(all("429" in e for e in errors))
+
+    def test_workday_company_that_recovers_on_second_try_is_reported(self):
+        cfg = {"gcc": {**self.g, "companies": [{"name": "W0", "source": "workday"},
+                                               {"name": "W1", "source": "workday"}]}}
+        tries = []
+
+        def flaky_scan(c, g, known):
+            tries.append(c["name"])
+            if tries.count("W0") == 1 and c["name"] == "W0":
+                raise fetchers.requests.HTTPError("429 Client Error: Too Many Requests")
+            return [], 3
+
+        with patch.object(gcc, "load_json", return_value={}), patch.object(gcc, "PAUSE", lambda s: None):
+            _, errors, _, summary, _ = gcc.run(cfg, scan=flaky_scan)
+        self.assertEqual(tries, ["W0", "W1", "W0"])
+        self.assertEqual(errors, [])
+        self.assertEqual([s[0] for s in summary], ["W0", "W1"])
+
+    def test_email_lists_every_open_role_with_new_ones_first(self):
+        jobs = [dict(company="B", title="Old Lead", years=(10, None), location="Hyderabad",
+                     url="u1", first_seen="2026-01-01", level="senior"),
+                dict(company="A", title="New Lead", years=(12, None), location="Hyderabad",
+                     url="u2", first_seen=gcc.TODAY, level="senior")]
+        text, total, new = gcc.report(jobs, [], [], [], self.g)
+        self.assertEqual((total, new), (2, 1))
+        self.assertIn("complete list", text)
+        self.assertLess(text.index("1. NEW New Lead - A"), text.index("2. Old Lead - B"))
 
     def test_companies_are_skipped_once_the_time_budget_is_used(self):
         cfg = {"gcc": {**self.g, "companies": [{"name": "W0", "source": "workday"}]}}

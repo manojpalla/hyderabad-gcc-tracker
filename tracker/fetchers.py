@@ -18,6 +18,7 @@ MAX_ATTEMPTS = 4
 WORKDAY_MIN_INTERVAL = 0.6
 _workday_lock = threading.Lock()
 _workday_last = [0.0]
+_explained_429 = []
 
 
 def clean(text):
@@ -51,6 +52,12 @@ def _request(method, url, sleep=time.sleep, **kw):
             retry_after = r.headers.get("Retry-After", "")
             delay = min(60, int(retry_after) if retry_after.isdigit() else 5 * 2 ** (attempt - 1))
             print(f"    HTTP {r.status_code} from {url.split('/')[2]}; retrying in {delay}s", flush=True)
+            if r.status_code == 429 and not _explained_429:
+                # Once per run, show who refused and why (Cloudflare page or Workday's own answer).
+                _explained_429.append(True)
+                body = re.sub(r"\s+", " ", str(getattr(r, "text", "")))[:200]
+                print(f"    (first 429: server={r.headers.get('server')} cf-ray={r.headers.get('cf-ray')} "
+                      f"body={body!r})", flush=True)
             sleep(delay)
             continue
         r.raise_for_status()

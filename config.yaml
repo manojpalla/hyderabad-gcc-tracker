@@ -48,8 +48,11 @@ gcc:
     - 'security analytics'
     - 'safety data'
     - 'clinical data management'
-  workday_queries: [data, analytics, business intelligence, reporting, insights]
-  time_budget_minutes: 40   # stop scanning after this and send what was found
+  workday_queries: [data, analytics, analyst, business intelligence, BI, reporting, insights,
+                    power bi, tableau, snowflake, databricks, ETL]
+  time_budget_minutes: 180      # stop scanning after this and send what was found
+  workday_cooldown_minutes: 10  # pause after Workday refuses 3 companies in a row...
+  workday_max_pauses: 3         # ...at most this many times per run
   companies:
     # --- New centres: Banking & Financial Services
     - {name: SEI, source: workday, tenant: seic, wd: 1, site: SEI_Global_Services}

@@ -10,7 +10,7 @@ jobs:
     # Runs on the self-hosted runner on the owner's PC: Workday refuses
     # GitHub's own server IPs (HTTP 429), but answers a home connection.
     runs-on: [self-hosted, Windows]
-    timeout-minutes: 90
+    timeout-minutes: 240
     defaults:
       run:
         shell: cmd
